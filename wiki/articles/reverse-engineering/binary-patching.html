@@ -180,19 +180,19 @@
 					<p>Modifying executable machine code to disable checks, redirect execution, inject code, and verify reverse engineering findings.</p>
 					<section>
 						<h3 id="overview">Overview</h3>
-						<p>Binary patching modifies a compiled executable's machine code to change its runtime behavior. It is the definitive way to verify a reverse engineering hypothesis: if the patched binary behaves exactly as predicted, the analysis was correct. After reading, you can translate a virtual address to a file offset, build replacement opcodes, patch ELF binaries with Ghidra, radare2, or raw bytes, inject code into caves, and confirm every change with objdump.</p>
+						<p>Binary patching modifies a compiled executable's machine code to change its runtime behavior. It is the definitive way to verify a reverse engineering hypothesis: if the patched binary behaves exactly as predicted, the analysis was correct. After reading, you can translate a virtual address to a file offset, build replacement opcodes, patch <abbr title="Executable and Linkable Format">ELF</abbr> binaries with Ghidra, radare2, or raw bytes, inject code into caves, and confirm every change with objdump.</p>
 					</section>
 					<section>
 						<h3 id="required-reading">Required Reading</h3>
 						<ul>
-							<li><a href="/wiki/articles/fundamentals/elf.html">/wiki/articles/fundamentals/elf.html</a> - ELF binary structure, sections, segments, load addresses</li>
+							<li><a href="/wiki/articles/fundamentals/elf.html">/wiki/articles/fundamentals/elf.html</a> - <abbr title="Executable and Linkable Format">ELF</abbr> binary structure, sections, segments, load addresses</li>
 							<li><a href="/wiki/articles/reverse-engineering/ghidra-fundamentals.html">articles/reverse-engineering/ghidra-fundamentals.html</a> - navigating and analyzing binaries in Ghidra</li>
 							<li><a href="/wiki/articles/reverse-engineering/reading-assembly.html">/wiki/articles/reverse-engineering/reading-assembly.html</a> - x86/x64 instruction encoding fundamentals</li>
 						</ul>
 					</section>
 					<section>
 						<h3 id="the-offset-problem">The Offset Problem</h3>
-						<p>Disassemblers display virtual addresses (VAs) - addresses the code occupies when loaded into memory. An ELF binary stores code at file offsets that differ from VAs. The mapping is defined per <code>PT_LOAD</code> program header by its <code>p_offset</code> and <code>p_vaddr</code> :</p>
+						<p>Disassemblers display virtual addresses (VAs) - addresses the code occupies when loaded into memory. An <abbr title="Executable and Linkable Format">ELF</abbr> binary stores code at file offsets that differ from VAs. The mapping is defined per <code>PT_LOAD</code> program header by its <code>p_offset</code> and <code>p_vaddr</code> :</p>
 						<pre class="plaintext">
 file_offset = p_offset + (virtual_address - p_vaddr)
 						</pre>
@@ -239,7 +239,7 @@ echo &#39;nop; nop; nop; nop; ret&#39; \
   | xxd -p
 # Output: 90909090c3
 						</pre>
-						<p>This produces raw opcodes without ELF headers ( <code>-f bin</code> ). The <code>-f bin</code> flag tells nasm to emit flat binary output - exactly the bytes you will inject.</p>
+						<p>This produces raw opcodes without <abbr title="Executable and Linkable Format">ELF</abbr> headers ( <code>-f bin</code> ). The <code>-f bin</code> flag tells nasm to emit flat binary output - exactly the bytes you will inject.</p>
 						<h4 id="quick-single-instruction-encoding">Quick single-instruction encoding</h4>
 						<pre class="bash">
 nasm -f bin -o /dev/stdout - &lt;&lt;&lt; &#39;jmp short 0x04&#39;
@@ -288,7 +288,7 @@ nasm -f bin -o /dev/stdout - &lt;&lt;&lt; &#39;jmp short 0x04&#39;
 							<li>Type the new assembly (e.g., <code>NOP; NOP; RET</code> or <code>JMP 0x401234</code> )</li>
 							<li>Ghidra encodes the instruction in real-time and shows the new bytes</li>
 							<li>Apply multiple patches as needed across the binary</li>
-							<li><b>File -> Export Program -> Original File</b> (select "ELF" as format)</li>
+							<li><b>File -> Export Program -> Original File</b> (select "<abbr title="Executable and Linkable Format">ELF</abbr>" as format)</li>
 							<li>Patched binary is written to the specified output path</li>
 						</ol>
 						<p>Ghidra handles offset calculations and opcode encoding internally. It rejects invalid assembly immediately. For conditional branch inversions, Ghidra supports the full GNU assembler syntax:</p>
@@ -588,14 +588,14 @@ python3 binary_patcher.py ./target 0x403008 0030010000000000 ./patched
 						<p>Sometimes you need more space than the original instruction footprint. A code cave is unused space (or newly allocated space) where you place your injected code, then redirect execution to it.</p>
 						<h4 id="sources-of-usable-space">Sources of usable space</h4>
 						<ol>
-							<li><b>Segment padding</b> : ELF segments are page-aligned (0x1000). The gap between section end and page boundary is usable:</li>
+							<li><b>Segment padding</b> : <abbr title="Executable and Linkable Format">ELF</abbr> segments are page-aligned (0x1000). The gap between section end and page boundary is usable:</li>
 						</ol>
 						<pre class="bash">
    readelf -S ./target | grep -E &#39;\.text|\.rodata&#39; | awk &#39;{print &#34;0x&#34;$5,&#34;0x&#34;$6}&#39;
    # If .text ends at 0x1234 and page boundary is 0x2000, the range 0x1234-0x1FFF is padding
 						</pre>
 						<ol>
-							<li><b>Between sections</b> : ELF headers, section header table, and <code>.init</code> often have gaps</li>
+							<li><b>Between sections</b> : <abbr title="Executable and Linkable Format">ELF</abbr> headers, section header table, and <code>.init</code> often have gaps</li>
 						</ol>
 						<ol>
 							<li><b>Segment expansion</b> : Add a new <abbr title="Penetration Test">PT</abbr> _LOAD segment (requires offset recalculation - advanced)</li>
@@ -921,7 +921,7 @@ if __name__ == &#39;__main__&#39;:
 					</section>
 					<section>
 						<h3 id="challenge">Challenge</h3>
-						<p>Write a Go tool that applies a patch by virtual address. Parse the ELF header and the <code>PT_LOAD</code> program headers, translate the target <code>VA</code> into a file offset, and overwrite the first six bytes of the function with <code>mov eax, 1; ret</code> ( <code>b8 01 00 00 00 c3</code> ) so it always returns success. Print the original and patched bytes, then verify with <code>objdump -d</code> and run the binary.</p>
+						<p>Write a Go tool that applies a patch by virtual address. Parse the <abbr title="Executable and Linkable Format">ELF</abbr> header and the <code>PT_LOAD</code> program headers, translate the target <code>VA</code> into a file offset, and overwrite the first six bytes of the function with <code>mov eax, 1; ret</code> ( <code>b8 01 00 00 00 c3</code> ) so it always returns success. Print the original and patched bytes, then verify with <code>objdump -d</code> and run the binary.</p>
 						<pre class="go">
 package main
 

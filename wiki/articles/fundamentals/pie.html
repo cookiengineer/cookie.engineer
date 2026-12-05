@@ -178,7 +178,7 @@
 					<p>How PIE compiles the main executable as position-independent code so the kernel can load it at a random base address.</p>
 					<section>
 						<h3 id="overview">Overview</h3>
-						<p>Without PIE the main executable loads at a fixed address, so every gadget, function pointer, and return address inside it is known to an attacker even when ASLR randomizes the stack, heap, and libraries. PIE compiles the executable as position-independent code so the kernel can map it at a random base, using <code>RIP</code> -relative addressing plus the GOT and PLT. This article covers the <code>ET_DYN</code> ELF type, the load process, how to check a binary, and how PIE is bypassed. After reading you can tell whether a binary is PIE and explain what an information leak buys an attacker.</p>
+						<p>Without PIE the main executable loads at a fixed address, so every gadget, function pointer, and return address inside it is known to an attacker even when ASLR randomizes the stack, heap, and libraries. PIE compiles the executable as position-independent code so the kernel can map it at a random base, using <code>RIP</code> -relative addressing plus the GOT and PLT. This article covers the <code>ET_DYN</code> <abbr title="Executable and Linkable Format">ELF</abbr> type, the load process, how to check a binary, and how PIE is bypassed. After reading you can tell whether a binary is PIE and explain what an information leak buys an attacker.</p>
 					</section>
 					<section>
 						<h3 id="required-reading">Required Reading</h3>
@@ -198,11 +198,11 @@
 0x403000  ─── .data, .got, .bss  (writable, ALWAYS at 0x403000)
 						</pre>
 						<p>Every <abbr title="Return-Oriented Programming">ROP</abbr> gadget in the binary, every function pointer, every GOT entry, every return address targeting code in the main binary - all at fixed, known addresses. ASLR randomizes the stack, heap, and libraries, but not the executable itself. This means an attacker can find usable <abbr title="Return-Oriented Programming">ROP</abbr> gadgets in the binary without needing an information leak. An entire class of exploits (ret2plt, ret2csu, calling main-binary functions directly) requires zero address knowledge.</p>
-						<p>PIE compiles the main executable as position-independent code, identical in principle to how shared libraries (.so files) are compiled. The kernel's ELF loader can then place the binary at a random base address - the same 28 bits of entropy that shared libraries enjoy. Every address in the binary becomes unknown to an attacker who hasn't first leaked a PIE address.</p>
+						<p>PIE compiles the main executable as position-independent code, identical in principle to how shared libraries (.so files) are compiled. The kernel's <abbr title="Executable and Linkable Format">ELF</abbr> loader can then place the binary at a random base address - the same 28 bits of entropy that shared libraries enjoy. Every address in the binary becomes unknown to an attacker who hasn't first leaked a PIE address.</p>
 					</section>
 					<section>
 						<h3 id="non-pie-vs-pie-elf-header-difference">Non-PIE vs PIE: ELF Header Difference</h3>
-						<p>The fundamental difference is a single field in the ELF header: <code>e_type</code> .</p>
+						<p>The fundamental difference is a single field in the <abbr title="Executable and Linkable Format">ELF</abbr> header: <code>e_type</code> .</p>
 						<pre class="bash">
 # Non-PIE binary (legacy, fixed address)
 readelf -h /usr/bin/old_binary | grep Type
@@ -212,7 +212,7 @@ readelf -h /usr/bin/old_binary | grep Type
 readelf -h /bin/ls | grep Type
 # Type: DYN (Shared object file)
 						</pre>
-						<p>A non-PIE executable is <code>ET_EXEC</code> (type 2). The kernel's ELF loader ( <code>fs/binfmt_elf.c</code> ) uses <code>elf_map</code> to load it at the fixed address specified in the program headers. The segments have absolute virtual addresses:</p>
+						<p>A non-PIE executable is <code>ET_EXEC</code> (type 2). The kernel's <abbr title="Executable and Linkable Format">ELF</abbr> loader ( <code>fs/binfmt_elf.c</code> ) uses <code>elf_map</code> to load it at the fixed address specified in the program headers. The segments have absolute virtual addresses:</p>
 						<pre class="plaintext">
 Program Headers (non-PIE):
   Type       Offset             VirtAddr          PhysAddr          FileSiz  MemSiz   Flg Align
@@ -222,7 +222,7 @@ Program Headers (non-PIE):
   LOAD       0x0000000000002df0 0x0000000000403df0 0x0000000000403df0 0x000220 0x000220 RW  0x1000
 						</pre>
 						<p>Notice the absolute <code>VirtAddr</code> values - every run uses exactly <code>0x400000</code> , <code>0x401000</code> , etc.</p>
-						<p>A PIE executable is <code>ET_DYN</code> (type 3, same as a shared library). Its program headers use relative addresses (offset from load base), and the kernel's ELF loader maps it via <code>mmap</code> with a randomized base:</p>
+						<p>A PIE executable is <code>ET_DYN</code> (type 3, same as a shared library). Its program headers use relative addresses (offset from load base), and the kernel's <abbr title="Executable and Linkable Format">ELF</abbr> loader maps it via <code>mmap</code> with a randomized base:</p>
 						<pre class="plaintext">
 Program Headers (PIE):
   Type       Offset             VirtAddr          PhysAddr          FileSiz  MemSiz   Flg Align
@@ -305,14 +305,14 @@ call   puts@plt
 						<p>When the kernel executes a PIE binary:</p>
 						<ol>
 							<li><code>sys_execve</code> -> <code>do_execveat_common</code> -> <code>search_binary_handler</code> -> <code>load_elf_binary</code> (fs/binfmt_elf.c)</li>
-							<li>The ELF loader reads the program headers and sees <code>ET_DYN</code></li>
+							<li>The <abbr title="Executable and Linkable Format">ELF</abbr> loader reads the program headers and sees <code>ET_DYN</code></li>
 							<li><code>elf_map</code> is called, which uses <code>vm_mmap</code> (ultimately <code>do_mmap</code> ) to create mappings</li>
 							<li>For <code>ET_DYN</code> , the base address passed to <code>elf_map</code> is 0 (let kernel choose), not the <code>p_vaddr</code> from program headers</li>
 							<li>The kernel's <code>mmap</code> region allocator ( <code>arch_get_unmapped_area_topdown</code> ) picks a random address</li>
-							<li>This random address becomes the ELF base ( <code>load_bias</code> )</li>
+							<li>This random address becomes the <abbr title="Executable and Linkable Format">ELF</abbr> base ( <code>load_bias</code> )</li>
 							<li>All segment virtual addresses = <code>load_bias + p_vaddr</code></li>
 						</ol>
-						<p>The dynamic linker ( <code>ld-linux-x86-64.so.2</code> ) receives the ELF base through the auxiliary vector ( <code>AT_BASE</code> and <code>AT_PHDR</code> ):</p>
+						<p>The dynamic linker ( <code>ld-linux-x86-64.so.2</code> ) receives the <abbr title="Executable and Linkable Format">ELF</abbr> base through the auxiliary vector ( <code>AT_BASE</code> and <code>AT_PHDR</code> ):</p>
 						<pre class="c">
 // The auxiliary vector (auxv) is placed on the stack by the kernel
 // Relevant entries for PIE:
@@ -906,7 +906,7 @@ gcc -pie -fPIE -o print_auxv print_auxv.c -ldl
 					</section>
 					<section>
 						<h3 id="linux-kernel-support-for-pie">Linux Kernel Support for PIE</h3>
-						<p>The kernel doesn't explicitly know about "PIE" - it only knows about <code>ET_DYN</code> vs <code>ET_EXEC</code> . The ELF loader in <code>fs/binfmt_elf.c</code> treats both similarly:</p>
+						<p>The kernel doesn't explicitly know about "PIE" - it only knows about <code>ET_DYN</code> vs <code>ET_EXEC</code> . The <abbr title="Executable and Linkable Format">ELF</abbr> loader in <code>fs/binfmt_elf.c</code> treats both similarly:</p>
 						<pre class="c">
 // Simplified kernel ELF loading logic:
 if (elf_ex-&gt;e_type == ET_EXEC) {
@@ -936,7 +936,7 @@ if (elf_ex-&gt;e_type == ET_EXEC) {
 					</section>
 					<section>
 						<h3 id="challenge">Challenge</h3>
-						<p>Write a Go tool that classifies an ELF file as non-PIE, PIE, or a shared library. The <code>debug/elf</code> package exposes the ELF type and program headers directly. The <code>DF_1_PIE</code> flag in <code>DT_FLAGS_1</code> identifies a PIE even when it is statically linked, so use it first and fall back to a <code>PT_INTERP</code> program header.</p>
+						<p>Write a Go tool that classifies an <abbr title="Executable and Linkable Format">ELF</abbr> file as non-PIE, PIE, or a shared library. The <code>debug/elf</code> package exposes the <abbr title="Executable and Linkable Format">ELF</abbr> type and program headers directly. The <code>DF_1_PIE</code> flag in <code>DT_FLAGS_1</code> identifies a PIE even when it is statically linked, so use it first and fall back to a <code>PT_INTERP</code> program header.</p>
 						<pre class="go">
 package main
 
@@ -997,13 +997,13 @@ func main() {
 						<ul>
 							<li><a href="/wiki/articles/fundamentals/aslr.html">ASLR</a> - user-space and kernel ASLR mechanisms</li>
 							<li><a href="/wiki/articles/fundamentals/dep.html">DEP</a> - non-executable memory (NX and W^X)</li>
-							<li><a href="/wiki/articles/fundamentals/elf.html">ELF</a> - ELF binary format in depth</li>
+							<li><a href="/wiki/articles/fundamentals/elf.html">ELF</a> - <abbr title="Executable and Linkable Format">ELF</abbr> binary format in depth</li>
 							<li><a href="/wiki/articles/fundamentals/dynamic-linking.html">Dynamic Linking</a> - GOT, PLT, and ld-linux</li>
 							<li><a href="/wiki/articles/fundamentals/rop.html">ROP</a> - return-oriented programming</li>
 							<li><a href="/wiki/articles/fundamentals/stack.html">Stack</a> - stack frames and return addresses</li>
-							<li><a class="icon-download" href="https://www.uclibc.org/docs/elf-64-gen.pdf" target="_blank">ELF-64 Object File Format</a> - ELF64 specification</li>
+							<li><a class="icon-download" href="https://www.uclibc.org/docs/elf-64-gen.pdf" target="_blank">ELF-64 Object File Format</a> - <abbr title="Executable and Linkable Format">ELF</abbr>64 specification</li>
 							<li><a class="icon-website" href="https://gcc.gnu.org/onlinedocs/gcc/Code-Gen-Options.html" target="_blank">GCC - Code Gen Options</a> - <code>-fPIE</code> , <code>-fPIC</code> , <code>-pie</code></li>
-							<li><a class="icon-github" href="https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c" target="_blank">Linux fs/binfmt_elf.c</a> - kernel ELF loader</li>
+							<li><a class="icon-github" href="https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c" target="_blank">Linux fs/binfmt_elf.c</a> - kernel <abbr title="Executable and Linkable Format">ELF</abbr> loader</li>
 						</ul>
 					</section>
 				</article>

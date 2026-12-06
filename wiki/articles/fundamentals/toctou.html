@@ -152,7 +152,7 @@
 					<p>Time-of-Check to Time-of-Use filesystem races - symlink swaps, access/open gaps, O_NOFOLLOW, openat, mkstemp, hardlink attacks, /proc/self/fd tricks, and atomic file operations.</p>
 					<section>
 						<h3 id="overview">Overview</h3>
-						<p>TOCTOU (Time-of-Check to Time-of-Use) is a subclass of race condition specific to filesystem operations. A program checks a condition about a filesystem object (file exists, permission, ownership, type), then later acts on that object (open, write, chmod). Between the check and the act, an attacker changes what the pathname resolves to, so the check and the action apply to different objects.</p>
+						<p><abbr title="Time-of-Check to Time-of-Use">TOCTOU</abbr> (Time-of-Check to Time-of-Use) is a subclass of race condition specific to filesystem operations. A program checks a condition about a filesystem object (file exists, permission, ownership, type), then later acts on that object (open, write, chmod). Between the check and the act, an attacker changes what the pathname resolves to, so the check and the action apply to different objects.</p>
 						<p>The root cause is that pathname-to-inode resolution is not a single atomic operation. Every syscall that takes a pathname re-resolves it from the directory tree, and between two syscalls the tree can change. After reading you can recognize the vulnerable access/open, stat/open, and pathname-chown patterns, and replace them with file-descriptor based operations.</p>
 					</section>
 					<section>
@@ -235,8 +235,8 @@ int fd = open(path, O_WRONLY | O_NOFOLLOW);
 if (fd &lt; 0 &amp;&amp; errno == ELOOP)
     /* symlink detected, refuse */;
 						</pre>
-						<p>This prevents symlink-based TOCTOU for the <em>last</em> path component. But it does not protect against:<ul>
-	<li>Directory symlinks: if <code>/tmp/userdir</code> is a symlink to <code>/etc</code> , opening <code>/tmp/userdir/file</code> with <code>O_NOFOLLOW</code> follows the <em>directory</em> symlink but refuses a symlink named <code>file</code> . The directory traversal itself is a TOCTOU vector.</li>
+						<p>This prevents symlink-based <abbr title="Time-of-Check to Time-of-Use">TOCTOU</abbr> for the <em>last</em> path component. But it does not protect against:<ul>
+	<li>Directory symlinks: if <code>/tmp/userdir</code> is a symlink to <code>/etc</code> , opening <code>/tmp/userdir/file</code> with <code>O_NOFOLLOW</code> follows the <em>directory</em> symlink but refuses a symlink named <code>file</code> . The directory traversal itself is a <abbr title="Time-of-Check to Time-of-Use">TOCTOU</abbr> vector.</li>
 	<li>Hardlink attacks: no symlink involved, <code>O_NOFOLLOW</code> passes. A hardlink to <code>/etc/passwd</code> is a regular directory entry - <code>O_NOFOLLOW</code> does not reject it.</li>
 	<li>Rename attacks: <code>rename(&#34;/tmp/evil&#34;, &#34;/tmp/userfile&#34;)</code> replaces the file atomically between check and open, without symlinks.</li>
 </ul></p>
@@ -325,7 +325,7 @@ int fd = openat(dirfd, &#34;userfile&#34;, O_WRONLY | O_NOFOLLOW);
 					</section>
 					<section>
 						<h3 id="procselffd-tricks">/proc/self/fd Tricks</h3>
-						<p>Linux's <code>/proc/self/fd/N</code> provides a pathname that re-opens file descriptor N. This is intended for debugging but enables TOCTOU bypass:</p>
+						<p>Linux's <code>/proc/self/fd/N</code> provides a pathname that re-opens file descriptor N. This is intended for debugging but enables <abbr title="Time-of-Check to Time-of-Use">TOCTOU</abbr> bypass:</p>
 						<pre class="bash">
 # Program opens /tmp/allowed/file → fd 3
 # Program verifies fd 3 is safe
@@ -382,7 +382,7 @@ int main() {
 }
 						</pre>
 						<p><code>mkstemp()</code> uses <code>O_CREAT | O_EXCL | O_RDWR</code> internally - if the file already exists (unlikely with random 6-character suffix), it fails and picks a new name.</p>
-						<p><b>tmpfile()</b> creates an anonymous temporary file - it has no directory entry at all (it's immediately unlinked after creation). No path means no TOCTOU:</p>
+						<p><b>tmpfile()</b> creates an anonymous temporary file - it has no directory entry at all (it's immediately unlinked after creation). No path means no <abbr title="Time-of-Check to Time-of-Use">TOCTOU</abbr>:</p>
 						<pre class="c">
 FILE *fp = tmpfile();
 if (!fp) { perror(&#34;tmpfile&#34;); return 1; }
@@ -414,7 +414,7 @@ dprintf(lock_fd, &#34;%d\n&#34;, getpid());
 					</section>
 					<section>
 						<h3 id="hardlink-chown-toctou">Hardlink chown TOCTOU</h3>
-						<p>A TOCTOU variant uses hard links instead of symlinks:</p>
+						<p>A <abbr title="Time-of-Check to Time-of-Use">TOCTOU</abbr> variant uses hard links instead of symlinks:</p>
 						<pre class="bash">
 # Victim (setuid) does:
 #   1. open(&#34;/home/user/myfile&#34;, O_RDONLY)   → fd for myfile
@@ -474,7 +474,7 @@ if (fd &lt; 0) { perror(&#34;openat&#34;); close(dirfd); return 1; }
 /* Even if someone replaces /tmp/userdir, our dirfd still points
    to the original directory (the inode is kept alive by the fd) */
 						</pre>
-						<p>But note: if <code>config.txt</code> is itself a symlink <em>within</em> the original directory, <code>O_NOFOLLOW</code> catches it. If not, it opens the original file within the original directory - TOCTOU safe.</p>
+						<p>But note: if <code>config.txt</code> is itself a symlink <em>within</em> the original directory, <code>O_NOFOLLOW</code> catches it. If not, it opens the original file within the original directory - <abbr title="Time-of-Check to Time-of-Use">TOCTOU</abbr> safe.</p>
 					</section>
 					<section>
 						<h3 id="rename-and-link-atomicity">rename() and link() Atomicity</h3>
@@ -500,7 +500,7 @@ if (rename(&#34;/tmp/myfile.tmp&#34;, &#34;/tmp/myfile&#34;) &lt; 0) {
 					</section>
 					<section>
 						<h3 id="inotify-based-detection">inotify-Based Detection</h3>
-						<p>Linux <code>inotify</code> lets a process monitor filesystem events. It cannot <em>prevent</em> TOCTOU but can help detect attacks:</p>
+						<p>Linux <code>inotify</code> lets a process monitor filesystem events. It cannot <em>prevent</em> <abbr title="Time-of-Check to Time-of-Use">TOCTOU</abbr> but can help detect attacks:</p>
 						<pre class="c">
 #include &lt;sys/inotify.h&gt;
 #include &lt;limits.h&gt;
@@ -623,11 +623,11 @@ python3 /tmp/race.py
 						<p><b>NFS.</b> Network File System introduces server-side latency and caching. <code>O_EXCL</code> is not guaranteed atomic across NFS clients on older NFS versions (NFSv3 and earlier). NFSv4 provides a more robust <code>OPEN</code> with <code>OPEN4_CREATE</code> semantics.</p>
 						<p><b>tmpfs.</b> Memory-backed filesystems like <code>/tmp</code> (often tmpfs) are local and fast. Races are easier to win because there's no disk I/O jitter. The same <code>O_CREAT | O_EXCL</code> guarantees apply.</p>
 						<p><b>ext4 / btrfs.</b> Full <code>POSIX</code> semantics. <code>rename()</code> is atomic within the filesystem. Hard links are supported.</p>
-						<p><b>FAT / exFAT.</b> No hard links or symlinks - limited TOCTOU surface. But <code>rename()</code> may not be atomic; on FAT, <code>rename()</code> can be a copy+delete.</p>
+						<p><b>FAT / exFAT.</b> No hard links or symlinks - limited <abbr title="Time-of-Check to Time-of-Use">TOCTOU</abbr> surface. But <code>rename()</code> may not be atomic; on FAT, <code>rename()</code> can be a copy+delete.</p>
 					</section>
 					<section>
 						<h3 id="summary">Summary</h3>
-						<p>TOCTOU exploits the gap between a pathname-based check and a pathname-based action. The file path is a name - it resolves to an inode at the moment of each syscall. Between syscalls, the name-to-inode mapping can change via symlink swaps, hardlink creation, directory replacement, or rename. The defense: open first, check second ( <code>open()</code> -> <code>fstat()</code> -> verify on the fd). Use <code>O_NOFOLLOW</code> , <code>O_CREAT | O_EXCL</code> , <code>mkstemp()</code> , <code>tmpfile()</code> , and <code>openat()</code> with directory fds. Replace <code>chown()</code> , <code>chmod()</code> , and <code>utimes()</code> calls on pathnames with their fd-based counterparts ( <code>fchown()</code> , <code>fchmod()</code> , <code>futimes()</code> ). The kernel cannot protect you from pathname races<ul>
+						<p><abbr title="Time-of-Check to Time-of-Use">TOCTOU</abbr> exploits the gap between a pathname-based check and a pathname-based action. The file path is a name - it resolves to an inode at the moment of each syscall. Between syscalls, the name-to-inode mapping can change via symlink swaps, hardlink creation, directory replacement, or rename. The defense: open first, check second ( <code>open()</code> -> <code>fstat()</code> -> verify on the fd). Use <code>O_NOFOLLOW</code> , <code>O_CREAT | O_EXCL</code> , <code>mkstemp()</code> , <code>tmpfile()</code> , and <code>openat()</code> with directory fds. Replace <code>chown()</code> , <code>chmod()</code> , and <code>utimes()</code> calls on pathnames with their fd-based counterparts ( <code>fchown()</code> , <code>fchmod()</code> , <code>futimes()</code> ). The kernel cannot protect you from pathname races<ul>
 	<li>only fd-based operations provide the necessary atomic binding between the file object and</li>
 </ul></p>
 						<p>the permission check.</p>

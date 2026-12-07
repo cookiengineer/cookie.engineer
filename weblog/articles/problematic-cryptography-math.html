@@ -194,31 +194,35 @@
 					<p>How multiplication, division, and modulo leave state that a pentester can measure, reuse, or corrupt.</p>
 					<section>
 						<h3 id="overview">Overview</h3>
-						<p>A <abbr title="Central Processing Unit">CPU</abbr> does not know what a number is. It knows wires, gates, and a clock. When I write <code>a * b</code> in C, the compiler picks an instruction sequence, the <abbr title="Central Processing Unit">CPU</abbr> runs it through a set of gates, and somewhere between the source and the silicon there is a huge pile of state.</p>
-						<p>Stat requires carries, partial products, quotients, remainders, flags, and registers. Cryptography is built on the operations that need the most of that state, and a pentester's job is to find where the state is observable, reusable, or corruptible.</p>
-						<p>This article starts at the underlying gate level and works up to the <code>x86</code> instructions that implement addition, multiplication, and division. Then I'll show you how to attack them. The examples are small enough to run on a cheap laptop:</p>
+						<p>A <abbr title="Central Processing Unit">CPU</abbr> does not know what a number is. It knows wires, gates, and a clock. When I write <code>a * b</code> in C, the compiler picks an instruction sequence, the <abbr title="Central Processing Unit">CPU</abbr> runs it through a set of gates, and somewhere between the source and the silicon there is a huge pile of state that's left behind.</p>
+						<p>State requires carries, partial products, quotients, remainders, flags, and registers. Cryptography is built on the operations that need the most of that state, and a pentester's job is to find where the state is observable, reusable, or corruptible.</p>
+						<p>This article starts at the underlying adder and gate level and works up to the <code>x86</code> instructions that implement addition, multiplication, and division. Then it will show you how to attack them in a reproducible manner. As the attacks are pretty low-level in nature and trying to prove a point about avoiding specific mathematical operations to remove that state as a cryptographic attack surface, you'll gotta endure a bit of bit-level explanations first, because we need to learn about how <abbr title="Central Processing Unit">CPU</abbr>s work under the hood and how they translate mathematical operations to code flow and eventually instructions.</p>
+						<p>The examples are small enough to run on a cheap laptop:</p>
 						<ul>
 							<li>A divide error that crashes a process</li>
 							<li>A nonce counter race that repeats a <abbr title="Galois/Counter Mode">GCM</abbr> nonce</li>
 							<li>An <abbr title="Rivest-Shamir-Adleman">RSA</abbr> CRT fault that factors the modulus</li>
 							<li>An <abbr title="Elliptic Curve Digital Signature Algorithm">ECDSA</abbr> nonce reuse that prints the private key</li>
 						</ul>
-						<p>None of them need a supercomputer. They need an implementation that treated state as an implementation detail, as they almost always do.</p>
-						<p>Kudos to <a class="icon-website" href="https://words.filippo.io/" target="_blank">Filippo</a> and the Go maintainers here, because they're one of the few people that have understood this problem of state management. Their crypto library, as far as I can tell, is rock-solid (as of today).</p>
+						<p>None of them need a supercomputer to run, they're easily reproduced attack scenarios that have been used historically a lot to attack all kinds of cryptographic libraries. They need an implementation that treated state as an implementation detail, so pretty much all libraries that aren't battle-tested or that aren't fuzzed regularly.</p>
+						<p>Kudos to <a class="icon-website" href="https://words.filippo.io/" target="_blank">Filippo</a> and the Go maintainers here, because they're one of the few people that have understood this problem of state management. Their <code>crypto</code> library, as far as I can tell, is rock-solid (as of today). This article grew out of my previous <a href="/projects/cyber-security/x25519.html">x25519</a> audit where I wanted to figure out what kind of attack scenarios I can come up with against elliptic-curve cryptography. Talking about others afterwards was pretty hard, because the LinkedIn bubble seemed to have propagated a lot of hearsay and misinformation.</p>
+						<p>Anyways, let's start exploring how Cryptographic Math can be attacked, and what kind of implementation flaws exist that we can use to observe and manipulate secret states from the outside.</p>
 					</section>
 					<section>
 						<h3 id="bits-are-not-math">Bits Are Not Math</h3>
-						<p>An <code>int64_t</code> is a contract between the programmer and the compiler. The <abbr title="Central Processing Unit">CPU</abbr> has no such type. It has 64-bit registers, an <abbr title="Arithmetic Logic Unit">ALU</abbr>, and a set of flags. The contract says that unsigned overflow wraps, that signed overflow is undefined, that <code>&gt;&gt;</code> is arithmetic or logical depending on the type, and that <code>*</code> produces a result modulo <code>2^64</code>. The hardware implements a smaller, simpler set of operations. The compiler maps the contract onto that specified hardware.</p>
-						<p>That mapping between compiler and hardware is where the first surprise lives. A <abbr title="Central Processing Unit">CPU</abbr> does not multiply the way a human counterpart does. It does not divide the way a human does. It does not even add the way a human does. It switches gates, propagates carries, and latches the result into registers at the edge of a clock. The mathematical operation is an interpretation of the voltage levels, and that interpretation only holds consistency if the state is managed correctly.</p>
+						<p>An <code>int64_t</code> is a contract between the programmer and the compiler, because the underlying <abbr title="Central Processing Unit">CPU</abbr> has no such type. It has 64-bit registers, an <abbr title="Arithmetic Logic Unit">ALU</abbr>, and a set of flags.</p>
+						<p>The contract says that unsigned overflow wraps, that signed overflow is undefined, that a bitshift operation like <code>&gt;&gt;</code> is arithmetic or logical depending on the type, and that <code>*</code> produces a result modulo <code>2^64</code>. The hardware on the other hand implements a far smaller, simpler set of operations. The compiler maps that contract onto that specified hardware and its architecture.</p>
+						<p>That mapping between compiler and hardware is where the first surprise lives. A <abbr title="Central Processing Unit">CPU</abbr> does not multiply the way a human counterpart does. It does not divide the way a human does. It does not even add the way a human does. It switches gates, propagates carries, and latches the result into registers at the edge of a clock.</p>
+						<p>The mathematical operation is an interpretation of the voltage levels, and that interpretation only holds consistency if the state is managed correctly.</p>
 					</section>
 					<section>
 						<h3 id="the-half-adder">The Half Adder</h3>
-						<p>Take a half adder, for example. A half adder takes two bits and produces a <code>sum</code> and a <code>carry</code>. It therefore has only two logical conditions:</p>
+						<p>Take a half adder, for example. A half adder takes two bits and produces a <code>sum</code> and a <code>carry</code> bit. It therefore has only two logical conditions:</p>
 						<ul>
 							<li>The sum is <code>a XOR b</code>.</li>
 							<li>The carry is <code>a AND b</code>.</li>
 						</ul>
-						<p>Pretty simple, right? That is the whole circuit. It has no carry input, which is why it cannot be chained into a wider adder without extra logic added to it.</p>
+						<p>Pretty simple, right? That is the whole circuit and it has no carry input, which is why it cannot be chained into a wider adder without extra logic added to it.</p>
 						<table>
 							<thead>
 								<tr>
@@ -264,12 +268,12 @@ static bit half_add(unsigned a, unsigned b) {
     return (bit){ .sum = a ^ b, .carry = a &amp; b };
 }
 						</pre>
-						<p>On its own, the half adder is not enough to add two 64-bit numbers. The carry produced at <code>bit 0</code> has to become an input at <code>bit 1</code>. That requires a third input, and that is the full adder.</p>
+						<p>On its own, the half adder is not enough to add two 64-bit numbers. The carry produced at <code>bit 0</code> has to become an input (for another half adder) at <code>bit 1</code>. That requires a third input, and that is the so-called full adder.</p>
 					</section>
 					<section>
 						<h3 id="the-full-adder">The Full Adder</h3>
 						<p>A full adder takes <code>a</code> and <code>b</code>, and a carry-in called <code>cin</code>. It can be built from two half adders chained together. The first half adder computes <code>a + b</code>, the second half adder adds <code>cin</code> to that output sum. The carry-out is the <code>OR</code> of the two carries.</p>
-						<p>So the final equations for a full adder are:</p>
+						<p>So the final logical conditions for a full adder are:</p>
 						<ul>
 							<li><code>sum = a XOR b XOR cin</code></li>
 							<li><code>cout = (a AND b) OR (cin AND (a XOR b))</code></li>
@@ -284,10 +288,11 @@ static bit full_add(unsigned a, unsigned b, unsigned cin) {
 }
 						</pre>
 						<h4 id="ripple-carry-adder">Ripple-Carry Adder</h4>
-						<p>In order to be able to add actual numbers together (limited by their bit length) you need to implement a so-called Ripple-Carry Adder.</p>
-						<p>It requires <code>state</code> which makes it attackable. Even this simple Ripple-Carry Adder already takes some time to add numbers together, because it has to iterate through a <code>for</code> loop for the bit length we want to have for our numbers.</p>
-						<p>This implies that behind the scenes, the values of said <code>for loop</code> have to be carried and stored somewhere, then read again, then compared, then stored, then read again... you get the point.</p>
-						<p>Every time something is stored, read, and compared, it becomes attackable if an attacker is able to access that value <em>in between</em> carries. It becomes a problem of potentially corruptable state management. The higher the precision is, the more state you have to manage:</p>
+						<p>In order to be able to add actual numbers together (which limited by their bit length) you need to implement a so-called Ripple-Carry Adder.</p>
+						<p>That adder always requires state management which makes it attackable from the outside. Even this simple Ripple-Carry Adder already takes some time to add numbers together, because it has to iterate through a <code>for</code> loop for the bit length we want to have for our numbers.</p>
+						<p>This implies that behind the scenes, the values of said <code>for loop</code> have to be carried and stored somewhere, then read again, then compared, then stored, then read again ... you get the point.</p>
+						<p>Every time something is stored, read, and compared, it becomes attackable if an attacker is able to access that value <em>in between</em> carries. It becomes a problem of potentially corruptable state management.</p>
+						<p>The great part is that cryptography math always relies on high precision. And the higher the precision is, the more potentially attackable state you have to manage:</p>
 						<pre class="c">
 /* A 64-bit ripple-carry adder. The carry is the only value that crosses
  * a bit boundary; it is the state that makes the result correct. */
@@ -303,7 +308,7 @@ static uint64_t ripple_add(uint64_t a, uint64_t b) {
 }
 						</pre>
 						<h4 id="complete-ripple-carry-adder">Complete Ripple-Carry Adder</h4>
-						<p>The complete and more complex program below combines the three functions and prints the truth tables plus the 64-bit example:</p>
+						<p>The complete and more complex program below combines the three functions and prints the truth tables plus the 64-bit addition examples:</p>
 						<pre class="c">
 #include &lt;stdio.h&gt;
 #include &lt;stdint.h&gt;
@@ -361,26 +366,31 @@ int main(void) {
     return 0;
 }
 						</pre>
-						<p>Compile the program and run it:</p>
+						<p>You can compile the program and run it like this:</p>
 						<pre class="bash">
 gcc -O2 -o adder adder.c;
 ./adder;
+
+# output:
+ripple_add = 0x2222222222222211
+builtin = 0x2222222222222211
 						</pre>
-						<p>That example program prints the values of <code>ripple_add = 0x2222222222222211</code> and <code>builtin = 0x2222222222222211</code>. These are the same values as the built-in <code>+</code> hopefully, otherwise you should get a new computer.</p>
+						<p>That example program prints the values of <code>ripple_add</code> and <code>builtin</code>. These are the same values as the built-in <code>+</code> operation, hopefully, otherwise you should get a new computer.</p>
 						<p>The loop is slow, but it shows the problems of the hardware's architecture. A chain of full adders, with a carry that moves from the least significant bit to the most significant bit.</p>
-						<p>Real <abbr title="Central Processing Unit">CPU</abbr>s do not wait for the carry to ripple through 64 stages. They use carry-lookahead, carry-select, or prefix adders to compute the carry faster. The important part is not the ripple itself. It is that the carry is still a signal that depends on the inputs. The adder is combinational, the flags are latched, and the result is only valid at the end of the clock cycle.</p>
+						<p>Real <abbr title="Central Processing Unit">CPU</abbr>s do not wait for the carry to ripple through 64 stages. They use carry-lookahead, carry-select, or prefix adders to compute the carry faster. They do this also with a lot of uncertainty, which makes time-based side channel attacks more feasible.</p>
+						<p>The important part is not the ripple of the adder itself. It is that the carry is still a signal that depends on the inputs. The adder is combinational, the flags are latched, and the result is only valid at the end of the clock cycle. Before the end of the clock cycle, this becomes attackable state.</p>
 					</section>
 					<section>
 						<h3 id="carry-is-state">Carry Is State</h3>
-						<p>The carry is the first piece of state that is not part of the numerical result. On the <code>x86</code> instruction set architecture, it lives in the <code>CF</code> bit of <code>RFLAGS</code>. <code>ADD</code> and <code>SUB</code> instructions write it, and <code>ADC</code> and <code>SBB</code> read it. A multi-precision addition is therefore a chain of <code>ADD</code> and <code>ADC</code> instructions:</p>
+						<p>The carry is the first piece of state that is not part of the numerical result. On the <code>x86</code> instruction set architecture, it lives in the <code>CF</code> bit of <code>RFLAGS</code>. <code>ADD</code> and <code>SUB</code> instructions write that bit, and <code>ADC</code> and <code>SBB</code> read it. A multi-precision addition is therefore a chain of <code>ADD</code> and <code>ADC</code> instructions under the hood:</p>
 						<pre class="asm">
 ; add rdx:rax + rcx:rbx (128 bit)
 add rax, rbx
 adc rdx, rcx
 						</pre>
 						<p>If the lower addition overflows, <code>CF</code> is set, and <code>ADC</code> adds it to the high half. This is the same trick the <abbr title="Central Processing Unit">CPU</abbr> uses internally to do 64-bit arithmetic on a 32-bit machine. It is also the trick that big-integer libraries use to implement <abbr title="Rivest-Shamir-Adleman">RSA</abbr> and elliptic-curve arithmetic.</p>
-						<p>The bug is equally simple. If the program forgets to clear <code>CF</code>, or uses <code>ADD</code> where <code>ADC</code> belongs, then suddenly the high limb is off by one. In a cryptographic computation, a single wrong carry can turn a valid signature into a faulty one. The fault might not be noticed until an attacker asks for the same signature twice.</p>
-						<p>There's a whole other league of problems you'll have to face once this becomes a regular occurance, for example in satellite programming and hardware design. The background radition will mess up your bits quite often, that's why there's a whole industry dedicated to Tri-Core engineering, where the statistical verification is run in parallel on multiple isolated cores.</p>
+						<p>The bug is quite simple. If the program forgets to clear <code>CF</code>, or uses <code>ADD</code> where instead an <code>ADC</code> belongs, then suddenly the high limb is off by one. In a cryptographic computation, a single wrong carry can turn a valid signature into a faulty one. The fault might not be noticed until an attacker asks for the same signature twice.</p>
+						<p>There's a whole other league of problems you'll have to face once this becomes a regular occurance, for example in satellite programming and hardware design. The background radition problem will mess up your bits quite often, that's why there's a whole industry dedicated to Tri-Core <abbr title="Central Processing Unit">CPU</abbr> engineering, where the statistical verification is run in parallel on multiple isolated cores.</p>
 					</section>
 					<section>
 						<h3 id="from-gates-to-the-alu">From Gates to the ALU</h3>
@@ -431,21 +441,22 @@ adc rdx, rcx
 								</tr>
 							</tbody>
 						</table>
-						<p>This instruction table is kind of the whole story of this article. Addition and shifts touch a few flags. Multiplication writes an implicit register pair. Division writes the same pair and can raise an exception.</p>
-						<p>The more complex the operation, the more state the programmer has to manage, and the more state an attacker can observe and potentially find weaknesses in.</p>
-						<p>A register is private to a thread. The kernel saves and restores the register file on a context switch, so another thread cannot read your <code>RAX</code> while you are using it. The state that is shared is memory, and the state that persists across a context switch is the saved register image. Keep that distinction in mind for the <abbr title="Time-of-Check to Time-of-Use">TOCTOU</abbr> section later.</p>
+						<p>This instruction table is kind of the whole story behind this article. Addition and shifts touch a few flags. Multiplication writes an implicit register pair. Division writes the same pair and can raise an exception.</p>
+						<p>The more complex the operation is, the more state the programmer has to manage, and the more state an attacker can observe and potentially corrupt.</p>
+						<p>A register is usually assumed to be private to an isolated thread. The kernel saves and restores the register file on a context switch, so another thread cannot read your <code>RAX</code> while you are using it.</p>
+						<p>A state that is shared is accessible memory, and the state that persists across a context switch is the saved register image. Keep that distinction in mind for the <abbr title="Time-of-Check to Time-of-Use">TOCTOU</abbr> section later.</p>
 					</section>
 					<section>
 						<h3 id="shifts-are-not-adders">Shifts Are Not Adders</h3>
-						<p>A left shift is not a full adder. It is a wiring operation. Every single bit moves one position to the left, and a zero fills the vacated position on the right. Hardware implements it with a barrel shifter, a tree of multiplexers that selects between shifted versions of the input. It is cheap, it is wide, and it does not need a carry chain.</p>
-						<p>The identity of <code>x &lt;&lt; 1 == x + x</code> is true for unsigned integers, which is why a compiler may use an adder or a shift interchangeably. But the hardware does not route <code>SHL</code> through the <abbr title="Arithmetic Logic Unit">ALU</abbr> adder. The shift is a rename of wires, not a sum.</p>
+						<p>A left shift is not a full adder. It is an electrical gate wiring operation. Every single bit moves one position to the left, and a zero fills the vacated position on the right. Hardware implements it with a barrel shifter, a tree of multiplexers that selects between shifted versions of the input. It is cheap, it is wide, and it does not need a carry chain.</p>
+						<p>The identity of <code>x &lt;&lt; 1 == x + x</code> is true for unsigned integers, which is why a compiler may use an adder or a shift interchangeably. But the hardware does not route <code>SHL</code> through the <abbr title="Arithmetic Logic Unit">ALU</abbr> adder. The shift is a rename of wires, not a calculated sum.</p>
 						<p>The <code>x86</code> shift count is masked. For a 64-bit operand, <code>SHL</code> and <code>SHR</code> use only the low <code>6 bits</code> of <code>CL</code>, because <code>2^6 = 64</code>. A count of 64 is therefore just a count of <code>0</code>:</p>
 						<pre class="asm">
 mov rax, 1
 mov rcx, 64
 shl rax, cl    ; rax = 1, not 0
 						</pre>
-						<p>In C, the <code>1 &lt;&lt; 64</code> operation is actually undefined behavior. The compiler is allowed to assume it never happens, and it may optimize the checks away. The hardware does something else entirely. This mismatch is a classic source of cryptographic bugs.</p>
+						<p>In C, the <code>1 &lt;&lt; 64</code> operation is actually undefined behavior. The compiler is allowed to assume it never happens, and it may optimize the checks in the code away. The hardware does something else entirely. This mismatch of expectations is a classic source of cryptographic bugs.</p>
 						<p>A secret shift count that reaches 64 does not produce zero, it produces the original value. If the shift is part of a reduction or a bit mask, the result is wrong in a way that depends on the secret.</p>
 						<pre class="c">
 #include &lt;stdio.h&gt;
@@ -473,17 +484,21 @@ int main(void) {
     return 0;
 }
 						</pre>
-						<p>Compile the program and run it:</p>
+						<p>You can compile the program and run it like this:</p>
 						<pre class="bash">
 gcc -O2 -o shift_mask shift_mask.c;
-./shift_mask; #prints 1 &lt;&lt; 64 on x86 = 1
+./shift_mask;
+
+# output:
+# 1 &lt;&lt; 64 on x86 = 1
 						</pre>
 						<p>However, a variable shift is not automatically unsafe.</p>
 						<p>On <code>x86</code>, the barrel shifter usually takes a fixed number of cycles for a given operand size. The count does not change the latency. But the count is still data, and the power drawn by the shifter depends on the bits that move. Constant-time code uses fixed shifts or masks, not secret shift counts.</p>
 					</section>
 					<section>
 						<h3 id="what-the-compiler">What the Compiler???</h3>
-						<p>This is the math translation layer that I actually care about. I hope you could follow me until here, I know it's a lot to take in. Take these six small C functions, for example:</p>
+						<p>As you might have guessed already, this is the math translation layer that I actually care about. I hope you could follow me until here, and I know it's a lot to keep in mind at once. But let's continue.</p>
+						<p>Take these six small helper C functions, for example:</p>
 						<pre class="c">
 #include &lt;stdint.h&gt;
 
@@ -543,6 +558,10 @@ udiv3:
     shr rax, 1                ; q = high &gt;&gt; 1
     ret
 						</pre>
+					</section>
+					<section>
+						<h3 id="the-evil-division">The Evil Division</h3>
+						<p>If we take a closer look at the previously generated assembler output, we can see the following behavior on the actual math translations:</p>
 						<table>
 							<thead>
 								<tr>
@@ -675,7 +694,7 @@ int main(void) {
     return 0;
 }
 						</pre>
-						<p>Compile the program and run it:</p>
+						<p>You can compile the program and run it like this:</p>
 						<pre class="bash">
 gcc -O2 -o divmod divmod.c;
 ./divmod; #prints 37 / 13 = 2 remainder 11
@@ -689,7 +708,7 @@ gcc -O2 -o divmod divmod.c;
 					</section>
 					<section>
 						<h3 id="the-divide-error">The Divide Error</h3>
-						<p><code>#DE</code> is exception vector 0. The <abbr title="Central Processing Unit">CPU</abbr> raises it for two conditions:</p>
+						<p>The <code>#DE</code> is the exception vector 0. The <abbr title="Central Processing Unit">CPU</abbr> raises it for two conditions:</p>
 						<ul>
 							<li>on division by zero</li>
 							<li>if a quotient that does not fit in the destination</li>
@@ -712,7 +731,7 @@ int main(int argc, char **argv) {
     return 0;
 }
 						</pre>
-						<p>Compile the program and run it:</p>
+						<p>You can compile the program and run it like this:</p>
 						<pre class="bash">
 gcc -O2 -o divfpe divfpe.c;
 ./divfpe;        # Floating point exception (core dumped)
@@ -725,15 +744,15 @@ gcc -O2 -o divfpe divfpe.c;
 					</section>
 					<section>
 						<h3 id="where-the-state-leaks">Where the State Leaks</h3>
-						<p>The state always leaks through three physical channels.</p>
+						<p>The state always leaks through three different physical channels, or so-called side channels.</p>
 						<h4 id="the-time-channel">The Time Channel</h4>
 						<p>Variable-latency instructions, data-dependent branches, early returns, and algorithmic loops. <code>DIV</code> is the obvious one as explained before. Square-and-multiply is the classic crypto example. <code>memcmp</code> is the classic network protocol example.</p>
 						<h4 id="the-power-and-frequency-channel">The Power and Frequency Channel</h4>
 						<p>CMOS power dependencies on switching activity. Different operands toggle different bits. Hertzbleed showed that the resulting frequency changes can be measured remotely, even when the code is constant-time in the traditional sense.</p>
-						<h4 id="shared-resources">Shared Resources</h4>
+						<h4 id="shared-resources-channel">Shared Resources Channel</h4>
 						<p>This is essentially Cache and Branch state management. Secret-dependent table lookups, such as <abbr title="Advanced Encryption Standard">AES</abbr> T-tables and S-boxes, which change what cache lines are loaded. Secret-dependent branches change the branch predictor state. Speculative execution can leak the result of a branch before it retires.</p>
-						<h4 id="common-thread">Common Thread</h4>
-						<p>The common thread is that the abstract operation has a cost, and the cost depends on the operands. The security proof will tell you that <code>m^d mod n</code> is hard to invert. It does not say the machine computes it in constant time. The attacker does not invert the math. They always measure the implementation details.</p>
+						<h4 id="common-threat">Common Threat</h4>
+						<p>The common threat is that the abstract operation has a cost, and the cost depends on the operands. The security proof will tell you that <code>m^d mod n</code> is hard to invert. It does not say the machine computes it in constant time. The attacker does not invert the underlying math, a pentester always measures the implementation details and assumed flaws about what is assumed to be secret and what is actually not.</p>
 						<p>This is also why the choice of algorithm matters. A cryptographic primitive that uses only additions, XORs, and fixed shifts is easier to implement without secret-dependent state.</p>
 						<p>A primitive on the other hand that uses multiplication and division is not automatically unsafe, but it gives the implementer more state that they have to manage. And bugs and mistakes happen, because humans are pretty bad at predicting the future.</p>
 						<p>The algorithmic designer's job is to make the state independent of the secret. The pentester's job is to find the places where that is not the case.</p>
@@ -742,7 +761,10 @@ gcc -O2 -o divfpe divfpe.c;
 						<h3 id="a-timing-oracle">A Timing Oracle</h3>
 						<p>Let's get into more advanced attack methodologies for cryptographic algorithms. We've discussed problems with underlying mathematical assumptions enough.</p>
 						<p>There was a quote from a very good friend that stuck with me eversince:</p>
-						<p><code>Pure Math is beautiful, but then Physics or Time comes in the way and it gets dirty.</code></p>
+						<pre class="text">
+Pure Math is beautiful, but then Physics or Time
+comes in the way and it gets ugly.
+						</pre>
 						<p>Square-and-multiply is the textbook modular exponentiation algorithm, it's shown in a lot of basic programming books. For each bit of the exponent, it squares the result, and if the bit is set, it multiplies by the base. In this case for our attacker, the branch itself is the leak.</p>
 						<pre class="c">
 #include &lt;stdio.h&gt;
@@ -782,7 +804,7 @@ int main(void) {
     return 0;
 }
 						</pre>
-						<p>Compile the program and run it:</p>
+						<p>You can compile the program and run it like this:</p>
 						<pre class="bash">
 gcc -O2 -o timing_oracle timing_oracle.c;
 
@@ -885,7 +907,7 @@ int main(void) {
     return 0;
 }
 						</pre>
-						<p>Compile the program and run it:</p>
+						<p>You can compile the program and run it like this:</p>
 						<pre class="bash">
 gcc -O2 -o rsa_crt_fault rsa_crt_fault.c;
 ./rsa_crt_fault;
@@ -1009,7 +1031,7 @@ int main(void) {
     return 0;
 }
 						</pre>
-						<p>Compile the program and run it:</p>
+						<p>You can compile the program and run it like this:</p>
 						<pre class="bash">
 gcc -O2 -pthread -o nonce_race nonce_race.c;
 ./nonce_race;
@@ -1096,7 +1118,7 @@ int main(void) {
     return 0;
 }
 						</pre>
-						<p>Compile the program and run it:</p>
+						<p>You can compile the program and run it like this:</p>
 						<pre class="bash">
 gcc -O2 -o ecdsa_reuse ecdsa_reuse.c;
 
@@ -1147,7 +1169,7 @@ int main(void) {
     return 0;
 }
 						</pre>
-						<p>Compile the program and run it:</p>
+						<p>You can compile the program and run it like this:</p>
 						<pre class="bash">
 gcc -O2 -o constant_time constant_time.c;
 ./constant_time;

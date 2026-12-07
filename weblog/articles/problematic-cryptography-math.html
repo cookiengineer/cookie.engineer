@@ -205,7 +205,7 @@
 							<li>An <abbr title="Elliptic Curve Digital Signature Algorithm">ECDSA</abbr> nonce reuse that prints the private key</li>
 						</ul>
 						<p>None of them need a supercomputer to run, they're easily reproduced attack scenarios that have been used historically a lot to attack all kinds of cryptographic libraries. They need an implementation that treated state as an implementation detail, so pretty much all libraries that aren't battle-tested or that aren't fuzzed regularly.</p>
-						<p>Kudos to <a class="icon-website" href="https://words.filippo.io/" target="_blank">Filippo</a> and the Go maintainers here, because they're one of the few people that have understood this problem of state management. Their <code>crypto</code> library, as far as I can tell, is rock-solid (as of today). This article grew out of my previous <a href="/projects/cyber-security/x25519.html">x25519</a> audit where I wanted to figure out what kind of attack scenarios I can come up with against elliptic-curve cryptography. Talking about others afterwards was pretty hard, because the LinkedIn bubble seemed to have propagated a lot of hearsay and misinformation.</p>
+						<p>Kudos to <a class="icon-website" href="https://words.filippo.io/" target="_blank">Filippo</a> and the Go maintainers here, because they're one of the few people that have understood this problem of state management. Their <code>crypto</code> library, as far as I can tell, is rock-solid (as of today). This article grew out of my previous <a href="/projects/cyber-security/x25519.html">x25519</a> audit where I wanted to figure out what kind of attack scenarios I can come up with against elliptic-curve cryptography. Talking about that audit with others afterwards was pretty hard, because the LinkedIn bubble seemed to have propagated a lot of hearsay and misinformation by then.</p>
 						<p>Anyways, let's start exploring how Cryptographic Math can be attacked, and what kind of implementation flaws exist that we can use to observe and manipulate secret states from the outside.</p>
 					</section>
 					<section>
@@ -287,8 +287,10 @@ static bit full_add(unsigned a, unsigned b, unsigned cin) {
     return (bit){ .sum = h2.sum, .carry = h1.carry | h2.carry };
 }
 						</pre>
-						<h4 id="ripple-carry-adder">Ripple-Carry Adder</h4>
-						<p>In order to be able to add actual numbers together (which limited by their bit length) you need to implement a so-called Ripple-Carry Adder.</p>
+					</section>
+					<section>
+						<h3 id="ripple-carry-adder">Ripple-Carry Adder</h3>
+						<p>In order to be able to add actual numbers together (which are limited by their bit length) you need to implement a so-called Ripple-Carry Adder.</p>
 						<p>That adder always requires state management which makes it attackable from the outside. Even this simple Ripple-Carry Adder already takes some time to add numbers together, because it has to iterate through a <code>for</code> loop for the bit length we want to have for our numbers.</p>
 						<p>This implies that behind the scenes, the values of said <code>for loop</code> have to be carried and stored somewhere, then read again, then compared, then stored, then read again ... you get the point.</p>
 						<p>Every time something is stored, read, and compared, it becomes attackable if an attacker is able to access that value <em>in between</em> carries. It becomes a problem of potentially corruptable state management.</p>
@@ -372,8 +374,8 @@ gcc -O2 -o adder adder.c;
 ./adder;
 
 # output:
-ripple_add = 0x2222222222222211
-builtin = 0x2222222222222211
+# ripple_add = 0x2222222222222211
+# builtin = 0x2222222222222211
 						</pre>
 						<p>That example program prints the values of <code>ripple_add</code> and <code>builtin</code>. These are the same values as the built-in <code>+</code> operation, hopefully, otherwise you should get a new computer.</p>
 						<p>The loop is slow, but it shows the problems of the hardware's architecture. A chain of full adders, with a carry that moves from the least significant bit to the most significant bit.</p>
@@ -697,7 +699,10 @@ int main(void) {
 						<p>You can compile the program and run it like this:</p>
 						<pre class="bash">
 gcc -O2 -o divmod divmod.c;
-./divmod; #prints 37 / 13 = 2 remainder 11
+./divmod;
+
+# output:
+# 37 / 13 = 2 remainder 11
 						</pre>
 						<p>Every iteration by design has a branch <code>if (rem &gt;= divisor)</code>. The branch depends on the dividend and the divisor. If both are secret, the branch pattern is secret. This is why division is a natural side channel for attackers.</p>
 						<p>The <code>x86</code> <code>DIV</code> instruction hides the loop in microcode, but the hardware still executes a sequence of conditional subtracts. On many microarchitectures, the latency of <code>DIV</code> depends on the operand values. Even when the latency is fixed, the power drawn by the divider depends on the bits that toggle.</p>
@@ -739,33 +744,36 @@ gcc -O2 -o divfpe divfpe.c;
 						</pre>
 						<p>The program exits with status code <code>136</code>, which is <code>128 + 8</code>, the signal number for <code>SIGFPE</code>.</p>
 						<p>A network service that divides by an attacker-controlled value can be crashed with a single request. A cryptographic implementation that divides by a secret value does not crash, but it may leak the divisor through timing. A fault injected into the divider can produce a wrong quotient without raising an exception, which is worse.</p>
-						<p>The signed overflow case is pretty easy to miss, and I've seen cryptographic libraries that missed it, and that have been running on production hardware in factories and power plants. A simple check like <code>if (b == 0) return error;</code> is not enough.</p>
-						<p>You also need to check <code>if (a == LONG_MIN &amp;&amp; b == -1) return error;</code>. Always keep in mind that in C, a signed overflow is undefined behavior. This means that the compiler may assume the condition never happens and then removes the check. Use unsigned arithmetic for constant-time code, or use a wider type.</p>
+						<p>The signed overflow case is pretty easy to miss, and I've seen cryptographic libraries that missed it, and that have been running on production hardware in factories and power plants.</p>
+						<p>A simple check like <code>if (b == 0) return error;</code> is not enough. You also need to check <code>if (a == LONG_MIN &amp;&amp; b == -1) return error;</code>.</p>
+						<p>Always keep in mind that in C, a signed overflow is undefined behavior. This means that the compiler may assume the condition never happens and then removes the check. Use unsigned arithmetic for constant-time code, or use a wider number type.</p>
 					</section>
 					<section>
 						<h3 id="where-the-state-leaks">Where the State Leaks</h3>
 						<p>The state always leaks through three different physical channels, or so-called side channels.</p>
 						<h4 id="the-time-channel">The Time Channel</h4>
-						<p>Variable-latency instructions, data-dependent branches, early returns, and algorithmic loops. <code>DIV</code> is the obvious one as explained before. Square-and-multiply is the classic crypto example. <code>memcmp</code> is the classic network protocol example.</p>
+						<p>The time channel consists of variable-latency instructions, data-dependent branches, early returns, and algorithmic loops. <code>DIV</code> is the obvious one as explained before. Square-and-multiply is the classic crypto example. <code>memcmp</code> is the classic higher level example.</p>
 						<h4 id="the-power-and-frequency-channel">The Power and Frequency Channel</h4>
-						<p>CMOS power dependencies on switching activity. Different operands toggle different bits. Hertzbleed showed that the resulting frequency changes can be measured remotely, even when the code is constant-time in the traditional sense.</p>
+						<p>The power and frequency channel consists of CMOS power dependencies on switching activity, for example, or behaviors where different operands toggle different bits. Hertzbleed showed that the resulting frequency changes can be measured remotely, even when the code is constant-time in the traditional sense.</p>
 						<h4 id="shared-resources-channel">Shared Resources Channel</h4>
-						<p>This is essentially Cache and Branch state management. Secret-dependent table lookups, such as <abbr title="Advanced Encryption Standard">AES</abbr> T-tables and S-boxes, which change what cache lines are loaded. Secret-dependent branches change the branch predictor state. Speculative execution can leak the result of a branch before it retires.</p>
+						<p>This is essentially Cache and Branch state management. Secret-dependent table lookups, such as <abbr title="Advanced Encryption Standard">AES</abbr> T-tables and S-boxes, which change what cache lines are loaded. Secret-dependent branches change the branch predictor state. Speculative execution can leak the result of a branch before it is cleared.</p>
 						<h4 id="common-threat">Common Threat</h4>
-						<p>The common threat is that the abstract operation has a cost, and the cost depends on the operands. The security proof will tell you that <code>m^d mod n</code> is hard to invert. It does not say the machine computes it in constant time. The attacker does not invert the underlying math, a pentester always measures the implementation details and assumed flaws about what is assumed to be secret and what is actually not.</p>
-						<p>This is also why the choice of algorithm matters. A cryptographic primitive that uses only additions, XORs, and fixed shifts is easier to implement without secret-dependent state.</p>
-						<p>A primitive on the other hand that uses multiplication and division is not automatically unsafe, but it gives the implementer more state that they have to manage. And bugs and mistakes happen, because humans are pretty bad at predicting the future.</p>
+						<p>The common threat is that the abstract operation has a cost, and the cost depends on the operands.</p>
+						<p>The security proof will tell you that <code>m^d mod n</code> is hard to invert. It does not automatically say that the machine computes it in constant time. The attacker does not invert the underlying math, a pentester always measures the implementation details and its assumed logical flaws. This can be what is assumed to be secret and what actually is not, because it is observable from the outside.</p>
+						<p>This is also why the choice of algorithm matters. A cryptographic primitive that uses only additions, XORs, and fixed shifts is easier to implement without secret-dependent states.</p>
+						<p>A primitive on the other hand that uses multiplication and division is not automatically unsafe, but it gives the implementer more state that they have to manage. And bugs and mistakes always happen, because humans are pretty bad at predicting the future, or anything in different time, really.</p>
 						<p>The algorithmic designer's job is to make the state independent of the secret. The pentester's job is to find the places where that is not the case.</p>
 					</section>
 					<section>
 						<h3 id="a-timing-oracle">A Timing Oracle</h3>
-						<p>Let's get into more advanced attack methodologies for cryptographic algorithms. We've discussed problems with underlying mathematical assumptions enough.</p>
-						<p>There was a quote from a very good friend that stuck with me eversince:</p>
+						<p>Let's get into more advanced attack methodologies for cryptographic algorithms. We've discussed problems with underlying mathematical assumptions enough for now. We can have more excitement with higher level attacks that are pretty fun to implement in <abbr title="Capture The Flag">CTF</abbr>s.</p>
+						<p>But first, there was a quote from a very good friend that stuck with me eversince I heard it a couple years ago:</p>
 						<pre class="text">
 Pure Math is beautiful, but then Physics or Time
-comes in the way and it gets ugly.
+comes in the way and it gets really ugly.
 						</pre>
-						<p>Square-and-multiply is the textbook modular exponentiation algorithm, it's shown in a lot of basic programming books. For each bit of the exponent, it squares the result, and if the bit is set, it multiplies by the base. In this case for our attacker, the branch itself is the leak.</p>
+						<p>With that in mind, Square-and-multiply is the textbook modular exponentiation algorithm, and it's explained in a lot of basic cryptography math books in the University undergrad theory classes. For each bit of the exponent, it squares the result, and if the bit is set, it multiplies by the base.</p>
+						<p>However, in this case for our attacker, the branch itself is the source of the leak:</p>
 						<pre class="c">
 #include &lt;stdio.h&gt;
 #include &lt;stdint.h&gt;
@@ -808,18 +816,20 @@ int main(void) {
 						<pre class="bash">
 gcc -O2 -o timing_oracle timing_oracle.c;
 
-# Output:
+# output:
 # exp=0x00000001 ops=33 result=3
 # exp=0xffffffff ops=64 result=648563713
 						</pre>
-						<p>The exponent with one set bit does 33 modular multiplications. 32 squares plus one multiply. The exponent with 32 set bits does 64. 32 squares plus 32 multiplies.</p>
-						<p>The difference is the Hamming weight of the secret. An attacker who can measure the execution time, the power draw, or the instruction count can recover the bits one at a time. Kocher's 1996 paper is the universal discovery of this. The attack still works against implementations that make the same mistake.</p>
-						<p>The fix is to make the sequence of operations independent of the exponent. A Montgomery ladder performs one square and one multiply per bit, and swaps the two accumulators based on the bit using a branchless conditional swap. Fixed-window exponentiation precomputes a table and uses constant-time table lookups. Both approaches still use multiplication and modulo, but they just remove the secret-dependent control flow.</p>
+						<p>The exponent with one set bit does 33 modular multiplications. 32 squares and one additional multiply. The exponent with 32 set bits does 64. 32 squares and 32 multiplications.</p>
+						<p>The difference here is the Hamming weight of the secret. An attacker who can measure the execution time, the power draw, or the instruction count can recover the bits one at a time. Kocher's 1996 paper is the universal discovery of this. The attack still works today against implementations that make the same mistake.</p>
+						<p>The fix is to make the sequence of operations independent of the exponent. For example, a Montgomery ladder performs one square and one multiply per bit, and swaps the two accumulators based on the bit using a branchless conditional swap. A fixed-window exponentiation precomputes a table and uses constant-time table lookups instead.</p>
+						<p>Both approaches still use multiplication and modulo, but they eliminate the secret-dependent control flow from the algorithm.</p>
 					</section>
 					<section>
 						<h3 id="faulting-the-state">Faulting the State</h3>
-						<p>So far the attacker only observes state from the outside. A fault attack modifies the state in its assumed-to-be-secret places. The idea is pretty simple. Run the computation, flip one bit at the right moment, and compare the faulty result with the correct one. The difference reveals the secret.</p>
-						<p><abbr title="Rivest-Shamir-Adleman">RSA</abbr> CRT is the perfect target for this example. Instead of computing <code>s = m^d mod n</code> directly, the implementation computes <code>s1 = m^dp mod p</code> and <code>s2 = m^dq mod q</code>, then combines them with the Chinese remainder theorem.</p>
+						<p>So far in all previous examples, the attacker only observes state from the outside. Let's get into fault injection attacks.</p>
+						<p>A fault attack modifies the state in its assumed-to-be-secret places. The idea is pretty simple. Run the computation, flip one bit at the right moment, and compare the faulty result with the correct one. The difference then reveals the secret.</p>
+						<p><abbr title="Rivest-Shamir-Adleman">RSA</abbr> CRT is the perfect target for this example. Instead of computing <code>s = m^d mod n</code> directly, the implementation computes <code>s1 = m^dp mod p</code> and <code>s2 = m^dq mod q</code>, then combines their results with the Chinese remainder theorem.</p>
 						<p>The recombination uses a modular inverse and a multiplication by <code>q</code>. If a fault flips one bit in <code>s1</code>, the final signature is correct modulo <code>q</code> but wrong modulo <code>p</code>.</p>
 						<pre class="c">
 #include &lt;stdio.h&gt;
@@ -912,7 +922,7 @@ int main(void) {
 gcc -O2 -o rsa_crt_fault rsa_crt_fault.c;
 ./rsa_crt_fault;
 
-# Output is:
+# output:
 # valid signature: yes
 # faulted signature valid: no
 # recovered factor: 1000033
@@ -927,8 +937,8 @@ gcc -O2 -o rsa_crt_fault rsa_crt_fault.c;
 						<h3 id="toctou-and-shared-state">TOCTOU and Shared State</h3>
 						<p>We're finally here. Now it gets interesting, especially considering that the year of 2026 has been the year of rediscovered <abbr title="Time-of-Check to Time-of-Use">TOCTOU</abbr> exploits. What a nice way to find closure for the hellscape of 2026, isn't it?</p>
 						<p>A register itself is not a <abbr title="Time-of-Check to Time-of-Use">TOCTOU</abbr> attack surface. Each hardware thread has its own architectural register state, and the kernel saves and restores that state on a context switch.</p>
-						<p>Another thread cannot read your <code>RAX</code> between two instructions. The <abbr title="Time-of-Check to Time-of-Use">TOCTOU</abbr> attack surface is the state that is shared in between threads. Namely memory, files, counters, and nonces.</p>
-						<p>Time-of-check to time-of-use means exactly what it says. The program checks a piece of state, then uses it later. If an attacker is able to change the state between the check and the use, the check is stale. The gap can be one instruction, one syscall, or one network round trip, it doesn't really matter because almost all programs ever programmed come with these kind of implied limitations.</p>
+						<p>Another thread cannot read your <code>RAX</code> between two instructions. The <abbr title="Time-of-Check to Time-of-Use">TOCTOU</abbr> attack surface is the state that is shared in between threads. Namely that is memory, files, counters, and nonces.</p>
+						<p>Time-of-check to time-of-use means exactly what it says. The program checks a piece of state, then uses it later. If an attacker is able to change the state between the check and the use, the check is stale. The gap can be one instruction, one syscall, or one network round trip. It doesn't really matter because almost all programs come with these kind of implied time-based limitations.</p>
 						<p>However, at the instruction level, a read-modify-write is a <abbr title="Time-of-Check to Time-of-Use">TOCTOU</abbr>. The <abbr title="Central Processing Unit">CPU</abbr> loads a value, then modifies it, and then stores it back. Another core can interleave between the load and the store, and interrupt the assumed lock states:</p>
 						<pre class="asm">
 ; not atomic: another core can write between the load and the store
@@ -947,14 +957,14 @@ counter++;
 /* Atomic. The compiler emits a locked instruction or a compare-and-swap loop. */
 atomic_fetch_add_explicit(&amp;counter, 1, memory_order_relaxed);
 						</pre>
-						<p>The file version of this same bug is something like <code>access()</code> followed by <code>open()</code>. The check says the file is writable, but the attacker swaps the path to a symlink before it is actually opened.</p>
-						<p>I wrote about that pattern in the <a href="/wiki/articles/fundamentals/toctou.html">TOCTOU article</a> and the <a href="/wiki/articles/fundamentals/race-conditions.html">race conditions article</a> in the wiki, so I will not repeat the file exploit here. The crypto version of this bug is more interesting to this article.</p>
+						<p>The file version of this same bug is something like an <code>access()</code> call followed by <code>open()</code>. The check says the file is writable, but the attacker swaps the path in between those two calls to a symlink before it is actually opened.</p>
+						<p>I wrote about that pattern in the <a href="/wiki/articles/fundamentals/toctou.html">TOCTOU article</a> and the <a href="/wiki/articles/fundamentals/race-conditions.html">Race Conditions article</a> in the wiki, so I will not repeat the file exploit here. The crypto version of this bug is more interesting to this article.</p>
 					</section>
 					<section>
 						<h3 id="nonce-reuse-is-state-reuse">Nonce Reuse Is State Reuse</h3>
 						<p>A nonce always is a state. It must be unique for every message under a given key. If two messages use the same nonce, the cryptography breaks, and the break is usually catastrophic.</p>
 						<p>The counter that produces the nonce is a read-modify-write. If the increment is not atomic, two threads can read the same value and encrypt two messages with the same nonce.</p>
-						<p>Here is the broken code example and the fix:</p>
+						<p>Here is the broken code example and the atomic fix:</p>
 						<pre class="c">
 #include &lt;pthread.h&gt;
 #include &lt;stdatomic.h&gt;
@@ -1036,15 +1046,16 @@ int main(void) {
 gcc -O2 -pthread -o nonce_race nonce_race.c;
 ./nonce_race;
 
-# Output is
+# output:
 # non-atomic counter: duplicates = 1241446
 # atomic counter: duplicates = 0
 						</pre>
 						<p>The exact number varies with scheduling and core count, but the non-atomic counter loses updates and the atomic counter does not. In a real encryption loop, those duplicates become nonce reuse.</p>
-						<p>In counter mode, the same keystream is XORed with two plaintexts. XORing the two ciphertexts cancels the keystream and leaves the XOR of the plaintexts. In <abbr title="Galois/Counter Mode">GCM</abbr>, nonce reuse also lets the attacker recover the authentication key and forge messages. One duplicate is enough.</p>
-						<h4 id="the-bug-fix">The Bug Fix</h4>
-						<p>The bug fix is not just <code>atomic_fetch_add</code>. The counter must also survive crashes, forks, and more importantly, snapshots.</p>
-						<p>If the process uses a nonce, then crashes before persisting the counter, and then restarts from the old value, it will reuse the nonce. If a <abbr title="Virtual Machine">VM</abbr> is snapshotted and rolled back, the counter rolls back with it. If a process forks, the child inherits the parent's user-space random number generator state and can generate the same nonce. The state is not just in the <abbr title="Central Processing Unit">CPU</abbr> register. It is in the file system, the hypervisor, and the kernel's random pool, too. So the attack surface of potential nonce reuse bugs is huge, and almost always possible.</p>
+						<p>In counter mode, the same keystream is XORed with two plaintexts. XORing the two ciphertexts cancels the keystream and leaves the XOR of the plaintexts. In <abbr title="Galois/Counter Mode">GCM</abbr>, nonce reuse also lets the attacker recover the authentication key and forge messages. One duplicate is enough for the side-channel attack to succeed.</p>
+						<h4 id="the-atomic-bug-fix">The Atomic Bug Fix</h4>
+						<p>The bug fix is not to just use <code>atomic_fetch_add</code>. The counter must also survive crashes, forks, and more importantly, snapshots of the heap.</p>
+						<p>If the process uses a nonce, then crashes before persisting the counter, and then restarts from the old value, it will reuse the nonce.</p>
+						<p>If a <abbr title="Virtual Machine">VM</abbr> is snapshotted and rolled back, the counter rolls back with it. If a process forks, the child inherits the parent's user-space random number generator state and can generate the same nonce. The state is not just in the <abbr title="Central Processing Unit">CPU</abbr> register. It is in the file system, the hypervisor, and the kernel's random pool, too. So the attack surface of potential nonce reuse bugs is huge, and almost always possible in one way or the other.</p>
 						<p>The practical rules are:</p>
 						<ul>
 							<li>Use a <abbr title="Cryptographically Secure Pseudo-Random Number Generator">CSPRNG</abbr> for nonces unless the protocol requires a counter.</li>
@@ -1122,18 +1133,18 @@ int main(void) {
 						<pre class="bash">
 gcc -O2 -o ecdsa_reuse ecdsa_reuse.c;
 
-# Output is
+# output:
 # recovered nonce k = 456
 # recovered key d   = 123
 						</pre>
-						<p>The numbers are intentionally small because the curve is a toy curve to demonstrate the attack scenario. The equation is actually the same on secp256k1. The only difference is that the modular inverse is over a 256-bit prime. Real-world nonce reuse has produced private keys from two signatures, including the 2010 PlayStation 3 break, just as a fun fact.</p>
+						<p>The numbers are intentionally small because the curve is a toy curve to demonstrate the attack scenario. The equation is actually the same on <code>secp256k1</code>. The only difference is that the modular inverse is over a 256-bit prime. Real-world nonce reuse has produced private keys from two signatures, including the 2010 PlayStation 3 break, just as a fun fact.</p>
 						<p>But the lesson here is the same. The nonce is state, and state that is reused is state that is leaking.</p>
 						<p><abbr title="Elliptic Curve Digital Signature Algorithm">ECDSA</abbr> also leaks if the nonce is biased, not just reused. If the top bits of <code>k</code> are zero, or if the nonce is generated by a weak random number generator, a lattice attack can recover the key from many signatures.</p>
-						<p>Minerva and the Biased Nonce Sense work are good starting points. Reuse is the extreme case, though. One bit of bias is enough to start leaking, and a full reuse is an immediate break.</p>
+						<p>Minerva and the Biased Nonce Sense work are good starting points. Reuse is the extreme case, though. One bit of bias is enough to start leaking, and a full reuse is an immediate break of the underlying algorithm.</p>
 					</section>
 					<section>
-						<h3 id="writing-math-that-does-not-leak">Writing Math That Does Not Leak</h3>
-						<p>Constant-time code is not a compiler flag, as we've understood by now. It is a set of rules about which state may depend on a secret. The rules are simple to state and hard to follow.</p>
+						<h3 id="writing-math-that-does-not-leak-state">Writing Math That Does Not Leak State</h3>
+						<p>Constant-time code is not a compiler flag, as we've understood by now. It is a set of rules about which state may depend on a secret. The rules are simple to state and hard to follow through.</p>
 						<ol>
 							<li>No secret-dependent branches. Replace <code>if (secret)</code> with a mask or <code>cmov</code>. This includes early returns in comparisons and <code>while</code> loops whose trip count depends on a secret.</li>
 							<li>No secret-dependent memory addresses. A table lookup indexed by a secret leaks the index through the cache. Use bitslicing, a constant-time select over the whole table, or an algorithm that does not need a table.</li>
@@ -1174,7 +1185,7 @@ int main(void) {
 gcc -O2 -o constant_time constant_time.c;
 ./constant_time;
 
-# Output is
+# output:
 # sub_mod(3, 5, p) = 1000000005
 # sub_mod(5, 3, p) = 2
 # ct_select = 42
@@ -1183,8 +1194,10 @@ gcc -O2 -o constant_time constant_time.c;
 						<p>Montgomery multiplication is the standard way to avoid division in modular arithmetic. It represents numbers in a residue system where division by <code>2^64</code> is a shift, and it uses a precomputed constant <code>n0 = -n^-1 mod 2^64</code>. The inner loop is a sequence of <code>MULX</code>, <code>ADCX</code>, and <code>ADOX</code> instructions, with a fixed number of iterations.</p>
 						<p>Barrett reduction is the other option. Multiply by a precomputed reciprocal, shift, and subtract a fixed number of times. Both algorithms still use multiplication, but they remove the variable-latency division and the secret-dependent branch.</p>
 						<p>None of this is a substitute for a vetted cryptographic library. Writing a constant-time <abbr title="Rivest-Shamir-Adleman">RSA</abbr> algorithm or elliptic-curve code from scratch is a multi-year effort project. It's really, and I mean, <em>really</em> hard to do.</p>
-						<p>Personally, I can recommend Wolf<abbr title="Secure Sockets Layer">SSL</abbr> for embedded software projects, or Go everywhere it is possible. I've learned the hard way not to trust Open<abbr title="Secure Sockets Layer">SSL</abbr>'s implementations. However, the point of this article is not to blame specific implementations but rather to understand what those libraries are protecting against, so that you can judge for yourself what is "good cryptographic code". Whatever that means, I'm just a human after all.</p>
-						<p>I encourage you to reimplement the examples I've provided, to play around with them, and to test the results. That's a far better way of learning than just reading books and accepting them blindly as the state of knowledge. Over the years I've proven so many Math professors wrong, and the answer was always "that is relevant to the practical side of things, not the theory" because they usually are not aware of the practical implementation requirements and pitfalls that come with it.</p>
+						<p>Personally, I can recommend Wolf<abbr title="Secure Sockets Layer">SSL</abbr> for embedded software projects, or to use Go everywhere possible. I've learned the hard way not to trust Open<abbr title="Secure Sockets Layer">SSL</abbr>'s implementations.</p>
+						<p>However, the point of this article is not to blame specific implementations but rather to understand what those libraries are protecting against, so that you can judge for yourself what is a "good cryptographic codebase". Whatever that means, I'm just an irrational human after all.</p>
+						<p>I encourage you to reimplement the examples I've provided, to play around with them, and to verify the results.</p>
+						<p>In my opinion, that's a far better way of learning than just reading books and accepting them blindly as the state of knowledge. Over the years I've proven so many Math professors wrong with my pentester's mindset, and the answer was always something like "that is relevant to the practical side of things, but not to the theory" because they usually are not aware of the practical implementation requirements and potential pitfalls that come with it.</p>
 					</section>
 					<section>
 						<h3 id="references">References</h3>

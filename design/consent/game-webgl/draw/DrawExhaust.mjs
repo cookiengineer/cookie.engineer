@@ -1,5 +1,5 @@
 
-import * as THREE from "../../vendor/three/three.module.js";
+import * as THREE from "../../vendor/three/Three.js";
 
 const flame_vertex = `
 	uniform float uTime;

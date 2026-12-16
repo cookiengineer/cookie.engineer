@@ -1,5 +1,5 @@
 
-import * as THREE from "../../vendor/three/three.module.js";
+import * as THREE from "../../vendor/three/Three.js";
 import { ExplosionColor } from "./ExplosionPalette.mjs";
 
 const max_fireballs = 16;

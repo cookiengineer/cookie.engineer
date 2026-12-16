@@ -1,12 +1,12 @@
 
-import { GLTFLoader } from "../../vendor/three/loaders/GLTFLoader.js";
+import { GLBLoader } from "../../vendor/three/loaders/GLBLoader.js";
 import { model_buffers } from "./model_buffers.mjs";
 
 export const LoadModel = function(name, url) {
 
 	return new Promise((resolve) => {
 
-		let loader = new GLTFLoader();
+		let loader = new GLBLoader();
 
 		loader.load(
 			url.toString(),

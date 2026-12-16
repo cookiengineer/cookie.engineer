@@ -1,5 +1,5 @@
 
-import * as THREE from "../../vendor/three/three.module.js";
+import * as THREE from "../../vendor/three/Three.js";
 import { StarDestroyer } from "../entities/StarDestroyer.mjs";
 
 const particle_vertex = `

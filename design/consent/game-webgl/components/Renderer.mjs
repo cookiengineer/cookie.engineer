@@ -1,5 +1,5 @@
 
-import * as THREE from "../../vendor/three/three.module.js";
+import * as THREE from "../../vendor/three/Three.js";
 import { GetImage  } from "../../common/image/GetImage.mjs";
 import { GetModel  } from "../../common/model/GetModel.mjs";
 import { DrawSprite } from "../draw/DrawSprite.mjs";

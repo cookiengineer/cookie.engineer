@@ -1,6 +1,6 @@
 
 import { Init as InitAvatar } from "./avatar/Init.mjs";
-import { Init as InitGame   } from "./game/Init.mjs";
+import { LoadGame } from "./game.mjs";
 
 (() => {
 
@@ -8,7 +8,7 @@ import { Init as InitGame   } from "./game/Init.mjs";
 
 	InitAvatar(figure).then((avatar) => {
 
-		InitGame(avatar, document.body).then((game) => {
+		LoadGame(avatar, document.body).then((game) => {
 
 			window.Refuse = () => {
 

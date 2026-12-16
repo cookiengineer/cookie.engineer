@@ -2,6 +2,7 @@
 import { SpeechDebugger     } from "./avatar/debug/SpeechDebugger.mjs";
 import { GetSpeech          } from "./common/speech/GetSpeech.mjs";
 import { LoadSpeech         } from "./common/speech/LoadSpeech.mjs";
+import { SpeechURLs         } from "./game-common/LoadAssets.mjs";
 import { Init as InitAvatar } from "./avatar/Init.mjs";
 
 (() => {
@@ -36,14 +37,9 @@ import { Init as InitAvatar } from "./avatar/Init.mjs";
 			LoadSpeech("angry5", new URL("./avatar/speeches/angry5.json", base), [ new URL("./avatar/speeches/angry5.mp3", base) ]),
 
 			// Game Speeches
-			LoadSpeech("consent",         new URL("./game/speeches/consent.json",         base), [ new URL("./game/speeches/consent.mp3",         base) ]),
-			LoadSpeech("game-level1",     new URL("./game/speeches/game-level1.json",     base), [ new URL("./game/speeches/game-level1.mp3",     base) ]),
-			LoadSpeech("game-level2",     new URL("./game/speeches/game-level2.json",     base), [ new URL("./game/speeches/game-level2.mp3",     base) ]),
-			LoadSpeech("game-level3",     new URL("./game/speeches/game-level3.json",     base), [ new URL("./game/speeches/game-level3.mp3",     base) ]),
-			LoadSpeech("game-over",       new URL("./game/speeches/game-over.json",       base), [ new URL("./game/speeches/game-over.mp3",       base) ]),
-			LoadSpeech("game-secret",     new URL("./game/speeches/game-secret.json",     base), [ new URL("./game/speeches/game-secret.mp3",     base) ]),
-			LoadSpeech("me-want-cookies", new URL("./game/speeches/me-want-cookies.json", base), [ new URL("./game/speeches/me-want-cookies.mp3", base) ]),
-			LoadSpeech("no-consent",      new URL("./game/speeches/no-consent.json",      base), [ new URL("./game/speeches/no-consent.mp3",      base) ])
+			...Object.entries(SpeechURLs).map(([ name, speech ]) => {
+				return LoadSpeech(name, speech.config, speech.audio);
+			})
 
 		]).then(() => {
 
